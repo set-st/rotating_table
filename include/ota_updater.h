@@ -11,15 +11,12 @@ struct OtaReleaseInfo {
     String error;
 };
 
-class TableBleClient;
-
 class OtaUpdater {
 public:
     OtaReleaseInfo getLatestRelease(
         const String& assetName = "rotating_table.bin");
     bool installLatestRelease(String& error,
                               const String& assetName = "rotating_table.bin");
-    bool installTiltLatestRelease(TableBleClient& bleClient, String& error);
 
 private:
     static constexpr const char* GITHUB_API_URL =

@@ -5,7 +5,7 @@
 #include "config.h"
 #include "imu_sensor.h"
 #include "ota_updater.h"
-#include "table_ble_client.h"
+#include "platform_link.h"
 #include <ArduinoJson.h>
 
 TableWebServer webServer;
@@ -51,8 +51,6 @@ void TableWebServer::setupRoutes() {
     server.on("/api/automatic/stop", HTTP_OPTIONS, [this]() { handleOptions(); });
     server.on("/api/ota/latest", HTTP_OPTIONS, [this]() { handleOptions(); });
     server.on("/api/ota/update", HTTP_OPTIONS, [this]() { handleOptions(); });
-    server.on("/api/ota/tilt/latest", HTTP_OPTIONS, [this]() { handleOptions(); });
-    server.on("/api/ota/tilt/update", HTTP_OPTIONS, [this]() { handleOptions(); });
     server.on("/api/wifi/config", HTTP_OPTIONS, [this]() { handleOptions(); });
     server.on("/api/wifi/scan", HTTP_OPTIONS, [this]() { handleOptions(); });
     server.on("/api/wifi/save", HTTP_OPTIONS, [this]() { handleOptions(); });
@@ -68,8 +66,8 @@ void TableWebServer::setupRoutes() {
     server.on("/api/tilt/gyro/calibrate", HTTP_OPTIONS, [this]() { handleOptions(); });
     server.on("/api/tilt/hold", HTTP_OPTIONS, [this]() { handleOptions(); });
     server.on("/api/tilt/settings", HTTP_OPTIONS, [this]() { handleOptions(); });
-    server.on("/api/tilt/bt/scan", HTTP_OPTIONS, [this]() { handleOptions(); });
-    server.on("/api/tilt/bt/connect", HTTP_OPTIONS, [this]() { handleOptions(); });
+    server.on("/api/tilt/config", HTTP_OPTIONS, [this]() { handleOptions(); });
+    server.on("/api/tilt/cmd", HTTP_OPTIONS, [this]() { handleOptions(); });
 
     // REST API ендпоінти столу
     server.on("/api/status", HTTP_GET, [this]() { handleStatus(); });
@@ -88,8 +86,6 @@ void TableWebServer::setupRoutes() {
     server.on("/api/automatic/stop", HTTP_POST, [this]() { handleAutomaticStop(); });
     server.on("/api/ota/latest", HTTP_GET, [this]() { handleOtaLatest(); });
     server.on("/api/ota/update", HTTP_POST, [this]() { handleOtaUpdate(); });
-    server.on("/api/ota/tilt/latest", HTTP_GET, [this]() { handleTiltOtaLatest(); });
-    server.on("/api/ota/tilt/update", HTTP_POST, [this]() { handleTiltOtaUpdate(); });
 
     // Налаштування Wi-Fi
     server.on("/api/wifi/config", HTTP_GET, [this]() { handleWiFiConfig(); });
@@ -97,8 +93,12 @@ void TableWebServer::setupRoutes() {
     server.on("/api/wifi/save", HTTP_POST, [this]() { handleWiFiSave(); });
     server.on("/api/wifi/reset", HTTP_POST, [this]() { handleWiFiReset(); });
 
-    // REST API ендпоінти платформи нахилу (Bluetooth)
+    // REST API платформи нахилу (проксі до плати по Wi-Fi)
     server.on("/api/tilt/status", HTTP_GET, [this]() { handleTiltStatus(); });
+    server.on("/api/tilt/config", HTTP_GET, [this]() { handleTiltGetConfig(); });
+    server.on("/api/tilt/config", HTTP_POST, [this]() { handleTiltSaveConfig(); });
+    server.on("/api/tilt/discover", HTTP_POST, [this]() { handleTiltDiscover(); });
+    server.on("/api/tilt/cmd", HTTP_POST, [this]() { handleTiltCmd(); });
     server.on("/api/tilt/move", HTTP_POST, [this]() { handleTiltMove(); });
     server.on("/api/tilt/home", HTTP_POST, [this]() { handleTiltHome(); });
     server.on("/api/tilt/stop", HTTP_POST, [this]() { handleTiltStop(); });
@@ -108,8 +108,6 @@ void TableWebServer::setupRoutes() {
     server.on("/api/tilt/hold", HTTP_POST, [this]() { handleTiltHold(); });
     server.on("/api/tilt/settings", HTTP_GET, [this]() { handleTiltGetSettings(); });
     server.on("/api/tilt/settings", HTTP_POST, [this]() { handleTiltSaveSettings(); });
-    server.on("/api/tilt/bt/scan", HTTP_GET, [this]() { handleTiltBtScan(); });
-    server.on("/api/tilt/bt/connect", HTTP_POST, [this]() { handleTiltBtConnect(); });
 
     // 404 Сторінку не знайдено
     server.onNotFound([this]() { handleNotFound(); });
@@ -283,54 +281,6 @@ void TableWebServer::handleOtaUpdate() {
     if (success) {
         wifiMgr.scheduleRestart(1500);
     }
-}
-
-void TableWebServer::handleTiltOtaLatest() {
-    sendCorsHeaders();
-    OtaReleaseInfo info = otaUpdater.getLatestRelease("tilt_platform.bin");
-    const TiltStatus tilt = tableBleClient.getStatus();
-    JsonDocument doc;
-    doc["status"] = info.available ? "ok" : "error";
-    doc["current_version"] = tableBleClient.isConnected()
-                                 ? tilt.firmwareVersion
-                                 : "unknown";
-    doc["connected"] = tableBleClient.isConnected();
-    if (info.available) {
-        doc["tag"] = info.tagName;
-        doc["asset"] = info.assetName;
-        doc["size"] = info.assetSize;
-    } else {
-        doc["error"] = info.error;
-    }
-    String response;
-    serializeJson(doc, response);
-    server.send(info.available ? 200 : 502, "application/json", response);
-}
-
-void TableWebServer::handleTiltOtaUpdate() {
-    sendCorsHeaders();
-    if (!wifiMgr.isConnectedSTA()) {
-        server.send(503, "application/json",
-                    "{\"status\":\"error\",\"message\":\"Потрібне Wi-Fi підключення основної плати до Інтернету\"}");
-        return;
-    }
-    if (!tableBleClient.isConnected()) {
-        server.send(503, "application/json",
-                    "{\"status\":\"error\",\"message\":\"Плата нахилу не підключена через BLE\"}");
-        return;
-    }
-
-    String error;
-    const bool success =
-        otaUpdater.installTiltLatestRelease(tableBleClient, error);
-    JsonDocument doc;
-    doc["status"] = success ? "ok" : "error";
-    doc["message"] = success
-                         ? "Прошивку плати нахилу записано. Slave перезавантажиться; не вимикайте живлення."
-                         : error;
-    String response;
-    serializeJson(doc, response);
-    server.send(success ? 200 : 502, "application/json", response);
 }
 
 void TableWebServer::handleHome() {
@@ -762,184 +712,256 @@ void TableWebServer::handleNotFound() {
 }
 
 // =============================================================================
-// ОБРОБНИКИ ДЛЯ ПЛАТФОРМИ НАХИЛУ (ЧЕРЕЗ BLUETOOTH BLE)
+// ОБРОБНИКИ ПЛАТФОРМИ НАХИЛУ (ПРОКСІ ДО HTTP API ПЛАТИ НАХИЛУ ПО Wi-Fi)
 // =============================================================================
+
+// Відповідь з помилкою у форматі {"status":"error","error":...}
+void TableWebServer::sendTiltError(int code, const char* message) {
+    JsonDocument doc;
+    doc["status"] = "error";
+    doc["error"] = message;
+    String res;
+    serializeJson(doc, res);
+    server.send(code, "application/json", res);
+}
+
 void TableWebServer::handleTiltStatus() {
     sendCorsHeaders();
-    TiltStatus st = tableBleClient.getStatus();
-    JsonDocument doc;
-    doc["status"] = "ok";
-    doc["connected"] = tableBleClient.isConnected();
-    doc["rssi"] = tableBleClient.getRssi();
-    doc["target_address"] = tableBleClient.getTargetAddress();
-    doc["target_address_type"] = tableBleClient.getTargetAddressType();
-    doc["firmware_version"] = st.firmwareVersion;
-    doc["auto_connect"] = tableBleClient.isAutoConnect();
-    doc["telemetry_received"] = st.telemetryReceived;
-    doc["state"] = st.stateStr;
-    doc["angle"] = st.gyroAngle;
-    doc["motor_angle"] = st.motorAngle;
-    doc["target_angle"] = st.targetAngle;
-    doc["speed"] = st.currentSpeed;
-    doc["is_homed"] = st.isHomed;
-    doc["endstop_triggered"] = st.endstopTriggered;
-    doc["hold_active"] = st.holdActive;
-    doc["gyro_connected"] = st.gyroConnected;
-    doc["gyro_zero_configured"] = st.gyroZeroConfigured;
-    doc["pitch"] = st.pitchDeg;
-    doc["roll"] = st.rollDeg;
-    if (strlen(st.errorMessage) > 0) {
-        doc["error"] = st.errorMessage;
+    String ip = platformLink.getIp();
+    if (ip.length() == 0) {
+        server.send(200, "application/json",
+                    "{\"status\":\"error\",\"connected\":false,\"ip\":\"\",\"error\":\"IP плати нахилу не задано\"}");
+        return;
     }
+
+    bool connected = platformLink.isConnected();
+    String cached = platformLink.getCachedStatus();
+    JsonDocument doc;
+    if (cached.length() == 0 || deserializeJson(doc, cached) || !doc.is<JsonObject>()) {
+        doc.clear();
+        doc["status"] = "error";
+        doc["error"] = "Плата нахилу не відповідає";
+    }
+    doc["connected"] = connected;
+    doc["ip"] = ip;
     String res;
     serializeJson(doc, res);
     server.send(200, "application/json", res);
 }
 
-void TableWebServer::handleTiltMove() {
+void TableWebServer::handleTiltGetConfig() {
     sendCorsHeaders();
-    if (!server.hasArg("plain")) {
-        server.send(400, "application/json", "{\"status\":\"error\",\"error\":\"Missing body\"}");
+    String ip = platformLink.getIp();
+    JsonDocument doc;
+    doc["status"] = "ok";
+    doc["ip"] = ip;
+    doc["configured"] = ip.length() > 0;
+    String res;
+    serializeJson(doc, res);
+    server.send(200, "application/json", res);
+}
+
+void TableWebServer::handleTiltDiscover() {
+    sendCorsHeaders();
+    String foundIp, error;
+    if (!platformLink.discover(foundIp, error)) {
+        sendTiltError(404, error.c_str());
         return;
     }
     JsonDocument doc;
-    if (deserializeJson(doc, server.arg("plain"))) {
-        server.send(400, "application/json", "{\"status\":\"error\",\"error\":\"Invalid JSON\"}");
+    doc["status"] = "ok";
+    doc["ip"] = foundIp;
+    doc["message"] = "Плату нахилу знайдено: " + foundIp;
+    String out;
+    serializeJson(doc, out);
+    server.send(200, "application/json", out);
+}
+
+void TableWebServer::handleTiltSaveConfig() {
+    sendCorsHeaders();
+    if (!server.hasArg("plain")) {
+        sendTiltError(400, "Відсутнє тіло запиту");
         return;
     }
-    float angle = doc["angle"] | 0.0f;
-    float speed = doc["speed"] | 0.0f;
-    bool relative = doc["relative"] | false;
-    if (tableBleClient.sendMove(angle, speed, relative)) {
-        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Команду нахилу надіслано\"}");
-    } else {
-        server.send(503, "application/json", "{\"status\":\"error\",\"error\":\"Плата нахилу не підключена через Bluetooth\"}");
+    JsonDocument reqDoc;
+    if (deserializeJson(reqDoc, server.arg("plain")) || !reqDoc.is<JsonObject>()) {
+        sendTiltError(400, "Некоректний формат JSON");
+        return;
     }
+    String ip = reqDoc["ip"] | "";
+    String error;
+    if (!platformLink.setIp(ip, error)) {
+        sendTiltError(400, error.c_str());
+        return;
+    }
+    JsonDocument doc;
+    doc["status"] = "ok";
+    doc["ip"] = platformLink.getIp();
+    doc["message"] = platformLink.getIp().length() > 0
+                         ? "IP плати нахилу збережено"
+                         : "IP плати нахилу очищено";
+    String res;
+    serializeJson(doc, res);
+    server.send(200, "application/json", res);
+}
+
+// Пересилає cmd на POST /api/cmd плати нахилу.
+// force = true пропускає перевірку "плата на зв'язку" (використовується для STOP).
+void TableWebServer::forwardTiltCmd(JsonDocument& cmd, const char* okMessage, bool force) {
+    sendCorsHeaders();
+    if (!platformLink.isConfigured()) {
+        sendTiltError(503, "IP плати нахилу не задано");
+        return;
+    }
+    if (!force && !platformLink.isConnected()) {
+        sendTiltError(503, "Плата нахилу не відповідає");
+        return;
+    }
+
+    String body;
+    serializeJson(cmd, body);
+    int code = 0;
+    String resp;
+    if (!platformLink.request("POST", "/api/cmd", &body, code, resp)) {
+        sendTiltError(503, "Плата нахилу недоступна за мережею");
+        return;
+    }
+    if (code == 200) {
+        JsonDocument doc;
+        doc["status"] = "ok";
+        doc["message"] = okMessage;
+        String res;
+        serializeJson(doc, res);
+        server.send(200, "application/json", res);
+        return;
+    }
+    // Помилка самої плати нахилу: передаємо її код і тіло без змін
+    if (resp.length() == 0) {
+        sendTiltError(code, "Плата нахилу повернула помилку");
+        return;
+    }
+    server.send(code, "application/json", resp);
+}
+
+void TableWebServer::handleTiltCmd() {
+    sendCorsHeaders();
+    if (!server.hasArg("plain")) {
+        sendTiltError(400, "Відсутнє тіло запиту");
+        return;
+    }
+    JsonDocument doc;
+    if (deserializeJson(doc, server.arg("plain")) || !doc.is<JsonObject>() || !doc["cmd"].is<const char*>()) {
+        sendTiltError(400, "Очікується JSON з полем cmd");
+        return;
+    }
+    bool isStop = strcmp(doc["cmd"].as<const char*>(), "stop") == 0;
+    forwardTiltCmd(doc, "Команду нахилу надіслано", isStop);
+}
+
+void TableWebServer::handleTiltMove() {
+    sendCorsHeaders();
+    JsonDocument in;
+    if (server.hasArg("plain")) {
+        if (deserializeJson(in, server.arg("plain"))) {
+            sendTiltError(400, "Некоректний формат JSON");
+            return;
+        }
+    }
+    JsonDocument cmd;
+    cmd["cmd"] = "move";
+    cmd["angle"] = in["angle"] | 0.0f;
+    cmd["speed"] = in["speed"] | 0.0f;
+    cmd["relative"] = in["relative"] | false;
+    forwardTiltCmd(cmd, "Команду нахилу надіслано");
 }
 
 void TableWebServer::handleTiltHome() {
-    sendCorsHeaders();
-    if (tableBleClient.sendHome()) {
-        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Пошук крайньої точки запущено\"}");
-    } else {
-        server.send(503, "application/json", "{\"status\":\"error\",\"error\":\"Плата нахилу не підключена\"}");
-    }
+    JsonDocument cmd;
+    cmd["cmd"] = "home";
+    forwardTiltCmd(cmd, "Пошук крайньої точки запущено");
 }
 
 void TableWebServer::handleTiltStop() {
-    sendCorsHeaders();
-    if (tableBleClient.sendStop()) {
-        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Нахил зупинено\"}");
-    } else {
-        server.send(503, "application/json", "{\"status\":\"error\",\"error\":\"Плата нахилу не підключена\"}");
-    }
+    JsonDocument cmd;
+    cmd["cmd"] = "stop";
+    forwardTiltCmd(cmd, "Нахил зупинено", true);
 }
 
 void TableWebServer::handleTiltZero() {
-    sendCorsHeaders();
-    if (tableBleClient.sendZero()) {
-        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Нульову точку двигуна встановлено\"}");
-    } else {
-        server.send(503, "application/json", "{\"status\":\"error\",\"error\":\"Плата нахилу не підключена\"}");
-    }
+    JsonDocument cmd;
+    cmd["cmd"] = "zero";
+    forwardTiltCmd(cmd, "Нульову точку двигуна встановлено");
 }
 
 void TableWebServer::handleTiltGyroZero() {
-    sendCorsHeaders();
-    if (tableBleClient.sendGyroZero()) {
-        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Нуль гіроскопа збережено в NVS пам'ять\"}");
-    } else {
-        server.send(503, "application/json", "{\"status\":\"error\",\"error\":\"Плата нахилу не підключена\"}");
-    }
+    JsonDocument cmd;
+    cmd["cmd"] = "gyro_zero";
+    forwardTiltCmd(cmd, "Нуль гіроскопа збережено в NVS пам'ять");
 }
 
 void TableWebServer::handleTiltGyroCalibrate() {
-    sendCorsHeaders();
-    if (tableBleClient.sendGyroCalibrate()) {
-        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Калібрування гіроскопа запущено\"}");
-    } else {
-        server.send(503, "application/json", "{\"status\":\"error\",\"error\":\"Плата нахилу не підключена\"}");
-    }
+    JsonDocument cmd;
+    cmd["cmd"] = "gyro_cal";
+    forwardTiltCmd(cmd, "Калібрування гіроскопа запущено");
 }
 
 void TableWebServer::handleTiltHold() {
-    sendCorsHeaders();
-    JsonDocument doc;
+    JsonDocument in;
     if (server.hasArg("plain")) {
-        deserializeJson(doc, server.arg("plain"));
+        deserializeJson(in, server.arg("plain"));
     }
-    bool enabled = doc["enabled"] | false;
-    float target = doc["target"] | 0.0f;
-    if (tableBleClient.sendHold(enabled, target)) {
-        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Режим стабілізації оновлено\"}");
-    } else {
-        server.send(503, "application/json", "{\"status\":\"error\",\"error\":\"Плата нахилу не підключена\"}");
-    }
+    JsonDocument cmd;
+    cmd["cmd"] = "hold";
+    cmd["enabled"] = in["enabled"] | false;
+    cmd["target"] = in["target"] | 0.0f;
+    forwardTiltCmd(cmd, "Режим стабілізації оновлено");
 }
 
+// Синхронний GET/POST на /api/settings плати нахилу
 void TableWebServer::handleTiltGetSettings() {
     sendCorsHeaders();
-    String settingsJson = tableBleClient.getSettingsJson();
-    if (settingsJson.length() > 5) {
-        server.send(200, "application/json", settingsJson);
-    } else {
-        server.send(200, "application/json", "{\"status\":\"error\",\"error\":\"Налаштування ще не отримано\"}");
+    int code = 0;
+    String resp;
+    if (!platformLink.isConfigured()) {
+        sendTiltError(503, "IP плати нахилу не задано");
+        return;
     }
+    if (!platformLink.request("GET", "/api/settings", nullptr, code, resp) || code != 200) {
+        sendTiltError(503, "Плата нахилу недоступна за мережею");
+        return;
+    }
+    server.send(200, "application/json", resp);
 }
 
 void TableWebServer::handleTiltSaveSettings() {
     sendCorsHeaders();
     if (!server.hasArg("plain")) {
-        server.send(400, "application/json", "{\"status\":\"error\",\"error\":\"Відсутнє тіло запиту\"}");
+        sendTiltError(400, "Відсутнє тіло запиту");
+        return;
+    }
+    if (!platformLink.isConfigured()) {
+        sendTiltError(503, "IP плати нахилу не задано");
         return;
     }
     String body = server.arg("plain");
-    if (tableBleClient.sendSettings(body)) {
-        server.send(200, "application/json", "{\"status\":\"ok\",\"message\":\"Налаштування збережено на платі нахилу\"}");
-    } else {
-        server.send(503, "application/json", "{\"status\":\"error\",\"error\":\"Помилка надсилання: плата офлайн\"}");
+    int code = 0;
+    String resp;
+    if (!platformLink.request("POST", "/api/settings", &body, code, resp)) {
+        sendTiltError(503, "Плата нахилу недоступна за мережею");
+        return;
     }
-}
-
-void TableWebServer::handleTiltBtScan() {
-    sendCorsHeaders();
-    std::vector<BleDiscoveredDevice> list = tableBleClient.scanDevices(8);
-    JsonDocument doc;
-    doc["status"] = "ok";
-    JsonArray arr = doc["devices"].to<JsonArray>();
-    for (const auto& dev : list) {
-        JsonObject o = arr.add<JsonObject>();
-        o["name"] = dev.name;
-        o["address"] = dev.address;
-        o["address_type"] = dev.addressType;
-        o["is_tilt_device"] = dev.isTiltDevice;
-        o["rssi"] = dev.rssi;
+    if (code == 200) {
+        JsonDocument doc;
+        doc["status"] = "ok";
+        doc["message"] = "Налаштування збережено на платі нахилу";
+        String res;
+        serializeJson(doc, res);
+        server.send(200, "application/json", res);
+        return;
     }
-    String res;
-    serializeJson(doc, res);
-    server.send(200, "application/json", res);
-}
-
-void TableWebServer::handleTiltBtConnect() {
-    sendCorsHeaders();
-    JsonDocument doc;
-    if (server.hasArg("plain")) {
-        deserializeJson(doc, server.arg("plain"));
+    if (resp.length() == 0) {
+        sendTiltError(code, "Плата нахилу повернула помилку");
+        return;
     }
-    String address = doc["address"] | "";
-    bool autoConn = doc["auto_connect"] | true;
-    tableBleClient.setAutoConnect(autoConn);
-    bool ok = true;
-    if (address.length() > 0) {
-        const uint8_t addressType = doc["address_type"] | 0;
-        ok = tableBleClient.connectTo(address, addressType);
-    } else if (doc["disconnect"] | false) {
-        tableBleClient.disconnect();
-    }
-    JsonDocument resp;
-    resp["status"] = ok ? "ok" : "error";
-    resp["message"] = ok ? "Команда з'єднання виконана" : "Не вдалося з'єднатися";
-    String res;
-    serializeJson(resp, res);
-    server.send(ok ? 200 : 502, "application/json", res);
+    server.send(code, "application/json", resp);
 }

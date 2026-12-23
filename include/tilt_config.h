@@ -6,9 +6,9 @@
 #define TILT_FIRMWARE_VERSION "v1.0.0-tilt"
 #endif
 
-// Спільний ключ для BLE-парування між платформою нахилу та основною платою.
-// Один і той самий PIN/ключ на обох кінцях дозволяє автоматично встановлювати bond.
-constexpr uint32_t TILT_BLE_PAIR_PASSKEY = 123456u;
+// Вирівнювання за гіроскопом (утримання горизонту). Вимкнено: гіроскоп лише
+// показує статистику (кути, стан датчика). Після homing платформа стоїть у стані IDLE.
+constexpr bool TILT_GYRO_LEVELING_ENABLED = false;
 
 // =============================================================================
 // КОНФІГУРАЦІЯ АПАРАТУРИ ПЛАТФОРМИ НАХИЛУ (ЗБЕРІГАЄТЬСЯ В NVS)
@@ -59,7 +59,8 @@ struct TiltHardwareConfig {
     float homingSlowSpeed = 2.0f;  // град/с
     float homingBackoffDeg = 3.0f; // Відкат від кінцевика (град)
     bool autoHomeOnBoot = false;   // Автоматичний пошук нуля при запуску
-    float homeTargetAngle = 0.0f;  // Кут після homing при запуску, якщо нуль IMU не задано
+    float homeTargetAngle = 0.0f;  // Кут після homing (лише кроками, без гіроскопа)
+    bool homeToTarget = false;     // Після homing йти в homeTargetAngle (галочка в адмінці)
 
     // Розрахунок кількості імпульсів (кроків) на 1 градус нахилу
     float getStepsPerDegree() const {

@@ -5,7 +5,7 @@
 #include "web_server.h"
 #include "imu_sensor.h"
 #include "ota_updater.h"
-#include "table_ble_client.h"
+#include "platform_link.h"
 
 void setup() {
     Serial.begin(115200);
@@ -24,12 +24,12 @@ void setup() {
         Serial.println("[Error] Помилка ініціалізації GY-87/MPU6050!");
     }
 
-    // 2. Ініціалізація Bluetooth зв'язку з платформою нахилу
-    tableBleClient.begin();
-
-    // 3. Налаштування мережі Wi-Fi (зчитування NVS або fallback на config.h, mDNS)
+    // 2. Налаштування мережі Wi-Fi (зчитування NVS або fallback на config.h, mDNS)
     wifiMgr.begin();
     wifiMgr.setupWiFi();
+
+    // 3. Зв'язок з платформою нахилу по Wi-Fi (IP з NVS, фонове опитування)
+    platformLink.begin();
 
     // 4. Запуск веб-сервера
     webServer.begin();
@@ -47,9 +47,6 @@ void loop() {
     // Обробка вхідних HTTP-запитів
     webServer.handleClient();
     imuSensor.update();
-
-    // Оновлення Bluetooth зв'язку з платформою нахилу
-    tableBleClient.update();
 
     // Обробка запланованого відкладеного перезавантаження після зміни налаштувань
     wifiMgr.handle();

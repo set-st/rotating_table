@@ -344,7 +344,7 @@ const char PAGE_INDEX[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       <h1>Поворотний та Нахильний Стіл ESP32</h1>
       <div style="display: flex; gap: 6px; flex-wrap: wrap;">
         <span id="badgeState" class="badge badge-idle">ПОВОРОТ: IDLE</span>
-        <span id="badgeTiltState" class="badge badge-disconnected">НАХИЛ: BLE DISCONNECTED</span>
+        <span id="badgeTiltState" class="badge badge-disconnected">НАХИЛ: OFFLINE</span>
       </div>
     </header>
 
@@ -375,10 +375,10 @@ const char PAGE_INDEX[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       </div>
     </div>
 
-    <!-- КАРТКА ПОТОЧНОГО СТАНУ ПЛАТФОРМИ НАХИЛУ (BLE LIVE) -->
+    <!-- КАРТКА ПОТОЧНОГО СТАНУ ПЛАТФОРМИ НАХИЛУ (LIVE ПО WI-FI) -->
     <div class="card" id="cardTiltLive">
       <div class="card-title">
-        <span>Платформа нахилу (Live Bluetooth)</span>
+        <span>Платформа нахилу (Live Wi-Fi)</span>
         <div style="display: flex; align-items: center; gap: 8px;">
           <span id="lblTiltRssi" style="font-size: 0.75rem; color: var(--text-muted); text-transform: none;">RSSI: - dBm</span>
           <span id="badgeTiltConnection" class="badge badge-disconnected">OFFLINE</span>
@@ -605,56 +605,34 @@ const char PAGE_INDEX[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       </div>
     </details>
 
-    <!-- НАЛАШТУВАННЯ ПЛАТФОРМИ НАХИЛУ (ПО BLUETOOTH) -->
+    <!-- НАЛАШТУВАННЯ ПЛАТФОРМИ НАХИЛУ (ЧЕРЕЗ Wi-Fi) -->
     <details class="card" id="detailsTiltSettings">
       <summary class="card-title">
         <span style="display:flex; align-items:center; gap:8px;">
           <span>⚙️</span>
-          <span>Налаштування плати нахилу (Bluetooth)</span>
+          <span>Налаштування плати нахилу</span>
         </span>
         <span class="summary-arrow">▼</span>
       </summary>
 
       <div style="margin-top: 10px;">
-        <!-- 1. Зв'язок Bluetooth -->
-        <div class="section-title">Прив'язка Bluetooth (BLE)</div>
+        <!-- 1. Зв'язок з платою нахилу по Wi-Fi -->
+        <div class="section-title">Зв'язок по Wi-Fi</div>
         <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 10px;">
-          Пошук та прив'язка другої плати ESP32 платформи нахилу.
+          Вкажіть IP-адресу плати нахилу. Стіл пересилає їй команди й налаштування по Wi-Fi.
+          Плата має бути в тій самій мережі.
         </p>
-
-        <div style="display: flex; gap: 8px; margin-bottom: 12px;">
-          <button type="button" id="btnScanTiltBt" class="btn-secondary" onclick="scanTiltBt()">
-            🔍 Сканувати Bluetooth пристрої
-          </button>
+        <div class="form-group">
+          <label for="inputTiltIp">IP-адреса плати нахилу:</label>
+          <input type="text" id="inputTiltIp" placeholder="192.168.1.50">
         </div>
-
-        <div id="tiltBtScanContainer" style="display: none; margin-bottom: 12px;">
-          <label style="font-size: 0.8rem; color: var(--text-muted); display: block; margin-bottom: 4px;">Знайдені пристрої поблизу:</label>
-          <select id="selectTiltBtScan" onchange="onSelectTiltBtDevice(this.value)">
-            <option value="">-- Оберіть пристрій --</option>
-          </select>
+        <div class="btn-row" style="margin-bottom: 10px;">
+          <button type="button" class="btn-success" onclick="saveTiltIp()">Зберегти IP</button>
+          <button type="button" class="btn-secondary" onclick="discoverTilt()">Знайти платформу в мережі</button>
         </div>
-
-        <div class="grid-2">
-          <div class="form-group">
-            <label for="inputTiltMac">MAC-адреса або ім'я плати:</label>
-            <input type="text" id="inputTiltMac" placeholder="XX:XX:XX:XX:XX:XX або TiltTable-ESP32">
-            <input type="hidden" id="inputTiltAddressType" value="0">
-          </div>
-          <div class="form-group" style="display: flex; flex-direction: column; justify-content: center; gap: 8px; margin-top: 24px;">
-            <div style="display: flex; align-items: center; gap: 10px;">
-              <input type="checkbox" id="chkTiltAutoConnect" checked style="width: 20px; height: 20px; cursor: pointer;">
-              <label for="chkTiltAutoConnect" style="margin-bottom: 0; cursor: pointer;">Автоматичне перепідключення</label>
-            </div>
-            <div id="tiltAutoConnectHint" class="info-box" style="margin: 0; font-size: 0.78rem; line-height: 1.4;">
-              Увімкнено. Після 2 невдалих спроб авто-підключення вимикається і працює лише ручне підключення.
-            </div>
-          </div>
-        </div>
-
-        <div class="btn-row" style="margin-bottom: 16px;">
-          <button type="button" class="btn-success" onclick="connectTiltBt()">Підключити по Bluetooth</button>
-          <button type="button" class="btn-secondary" onclick="disconnectTiltBt()">Від'єднати</button>
+        <div style="font-size: 0.85rem; margin-bottom: 16px;">
+          Адмін-сторінка плати нахилу:
+          <a id="linkTiltAdmin" target="_blank" rel="noopener" style="color: var(--primary);">IP не задано</a>
         </div>
 
         <!-- 2. Драйвер крокового двигуна на опторозв'язці -->
@@ -850,7 +828,7 @@ const char PAGE_INDEX[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 
         <div class="btn-row" style="margin-top: 16px;">
           <button id="btnSaveTiltSettings" class="btn-success" style="flex: 1;" onclick="saveTiltSettings()">
-            💾 Зберегти налаштування плати нахилу (по Bluetooth)
+            💾 Зберегти налаштування плати нахилу
           </button>
         </div>
       </div>
@@ -1203,15 +1181,9 @@ const char PAGE_INDEX[] PROGMEM = R"rawliteral(<!DOCTYPE html>
           <button type="button" class="btn-secondary" onclick="checkOtaRelease()">Перевірити реліз</button>
           <button type="button" id="btnOtaUpdate" class="btn-success" onclick="updateFromGithub()">Оновити прошивку</button>
         </div>
-        <div class="section-title" style="margin-top: 16px;">Плата нахилу (Slave)</div>
-        <div>Версія плати нахилу: <strong id="txtTiltCurrentVersion">невідома</strong></div>
-        <div id="txtTiltOtaRelease" class="info-box">
-          Для оновлення плата нахилу має бути підключена через BLE.
-        </div>
-        <div class="btn-row">
-          <button type="button" class="btn-secondary" onclick="checkTiltOtaRelease()">Перевірити реліз Slave</button>
-          <button type="button" id="btnTiltOtaUpdate" class="btn-success" onclick="updateTiltFromGithub()">Оновити Slave через BLE</button>
-        </div>
+        <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: 12px;">
+          Плата нахилу оновлюється окремо, на її власній адмін-сторінці (посилання в розділі «Платформа нахилу»).
+        </p>
       </div>
     </details>
 
@@ -1257,9 +1229,17 @@ POST /api/wifi/reset</pre>
 
         <p style="margin-top:8px;"><strong>Оновлення прошивки:</strong></p>
         <pre>GET  /api/ota/latest
-        POST /api/ota/update
-        GET  /api/ota/tilt/latest
-        POST /api/ota/tilt/update</pre>
+        POST /api/ota/update</pre>
+
+        <p style="margin-top:8px;"><strong>Платформа нахилу (проксі до її API по Wi-Fi):</strong></p>
+        <pre>GET  /api/tilt/config
+POST /api/tilt/config
+     {"ip": "192.168.1.50"}
+GET  /api/tilt/status
+POST /api/tilt/cmd
+     {"cmd": "move", "angle": 10.0, "speed": 5.0, "relative": false}
+GET  /api/tilt/settings
+POST /api/tilt/settings</pre>
       </div>
     </details>
   </div>
@@ -1306,17 +1286,6 @@ POST /api/wifi/reset</pre>
     function togglePassVisibility(id) {
       const input = document.getElementById(id);
       input.type = (input.type === 'password') ? 'text' : 'password';
-    }
-
-    function updateTiltAutoConnectHint(enabled) {
-      const hint = document.getElementById('tiltAutoConnectHint');
-      const cb = document.getElementById('chkTiltAutoConnect');
-      if (!hint || !cb) return;
-      cb.checked = enabled;
-      hint.textContent = enabled
-        ? 'Увімкнено. Після 2 невдалих спроб авто-підключення вимикається і працює лише ручне підключення.'
-        : 'Вимкнено. Підключення виконується вручну через MAC або ім\'я пристрою.';
-      hint.style.borderColor = enabled ? 'var(--primary)' : 'var(--border)';
     }
 
     async function apiCall(endpoint, data = null) {
@@ -1705,40 +1674,6 @@ POST /api/wifi/reset</pre>
       }
     }
 
-    async function checkTiltOtaRelease() {
-      const output = document.getElementById('txtTiltOtaRelease');
-      output.textContent = 'Перевірка релізу плати нахилу...';
-      const res = await apiCall('/api/ota/tilt/latest');
-      if (res && res.current_version) {
-        document.getElementById('txtTiltCurrentVersion').textContent = res.current_version;
-      }
-      if (!res || res.status !== 'ok') {
-        output.textContent = 'Поточна версія: ' +
-          (res && res.current_version ? res.current_version : 'невідома') +
-          '. Помилка: ' + (res ? (res.error || 'невідома помилка') : 'немає відповіді');
-        return;
-      }
-      const newer = isReleaseNewer(res.current_version, res.tag);
-      output.textContent = `Slave: ${res.current_version || 'невідома'}; останній реліз: ${res.tag}` +
-        ` (${newer ? 'доступне оновлення' : 'встановлена версія актуальна'}), файл ${res.asset} (${Math.round(res.size / 1024)} КБ).`;
-    }
-
-    async function updateTiltFromGithub() {
-      if (!confirm('Передати прошивку останнього релізу на плату нахилу через BLE? Рух зупиниться, slave перезавантажиться; не вимикайте живлення.')) return;
-      const btn = document.getElementById('btnTiltOtaUpdate');
-      btn.disabled = true;
-      const output = document.getElementById('txtTiltOtaRelease');
-      output.textContent = 'Завантаження з GitHub і передавання на slave через BLE. Не вимикайте живлення...';
-      const res = await apiCall('/api/ota/tilt/update', {});
-      btn.disabled = false;
-      if (res && res.status === 'ok') {
-        output.textContent = res.message;
-      } else {
-        output.textContent = 'Помилка оновлення Slave: ' +
-          (res ? res.message : 'немає відповіді');
-      }
-    }
-
     function isReleaseNewer(currentVersion, releaseTag) {
       const current = String(currentVersion || '').replace(/^v/i, '').split('.')
         .map(part => parseInt(part, 10) || 0);
@@ -1820,7 +1755,7 @@ POST /api/wifi/reset</pre>
     }
 
     // =========================================================================
-    // JAVASCRIPT ФУНКЦІЇ ДЛЯ ПЛАТФОРМИ НАХИЛУ (BLUETOOTH BLE)
+    // JAVASCRIPT ФУНКЦІЇ ДЛЯ ПЛАТФОРМИ НАХИЛУ (ЧЕРЕЗ Wi-Fi)
     // =========================================================================
     let isTiltUpdating = false;
     let tiltHoldActive = false;
@@ -1886,74 +1821,47 @@ POST /api/wifi/reset</pre>
       }
     }
 
-    async function scanTiltBt() {
-      const btn = document.getElementById('btnScanTiltBt');
-      btn.disabled = true;
-      btn.textContent = '🔍 Сканування Bluetooth (8 сек)...';
-      toast('Сканування Bluetooth ефіру...');
-      const res = await apiCall('/api/tilt/bt/scan');
-      btn.disabled = false;
-      btn.textContent = '🔍 Сканувати Bluetooth пристрої';
-
-      if (!res || !res.devices) {
-        toast('Помилка сканування Bluetooth.');
-        return;
-      }
-
-      const select = document.getElementById('selectTiltBtScan');
-      select.innerHTML = '<option value="">-- Оберіть знайдений пристрій --</option>';
-
-      if (res.devices.length === 0) {
-        toast('Пристроїв BLE не виявлено.');
-        return;
-      }
-
-      res.devices.sort((a, b) =>
-        Number(b.is_tilt_device) - Number(a.is_tilt_device) || b.rssi - a.rssi);
-      res.devices.forEach(d => {
-        const opt = document.createElement('option');
-        opt.value = d.address;
-        opt.dataset.addressType = String(d.address_type ?? 0);
-        const name = d.name || '(без імені)';
-        const kind = d.is_tilt_device ? ' · сервіс Tilt знайдено' : '';
-        opt.textContent = `${name} [${d.address}] (${d.rssi} dBm, addr type ${opt.dataset.addressType}${kind})`;
-        select.appendChild(opt);
-      });
-
-      document.getElementById('tiltBtScanContainer').style.display = 'block';
-      toast(`Знайдено ${res.devices.length} BLE пристроїв`);
-    }
-
-    function onSelectTiltBtDevice(addr) {
-      if (!addr) return;
-      document.getElementById('inputTiltMac').value = addr;
-      const option = document.getElementById('selectTiltBtScan').selectedOptions[0];
-      document.getElementById('inputTiltAddressType').value = option?.dataset.addressType || '0';
-    }
-
-    async function connectTiltBt() {
-      const mac = document.getElementById('inputTiltMac').value.trim();
-      const addressType = parseInt(document.getElementById('inputTiltAddressType').value, 10) || 0;
-      const autoConn = document.getElementById('chkTiltAutoConnect').checked;
-      updateTiltAutoConnectHint(autoConn);
-      toast('Підключення до плати нахилу через Bluetooth...');
-      const res = await apiCall('/api/tilt/bt/connect', {
-        address: mac,
-        address_type: addressType,
-        auto_connect: autoConn
-      });
-      if (res && res.status === 'ok') {
-        toast('Команду підключення прийнято.');
+    function updateTiltAdminLink(ip) {
+      const link = document.getElementById('linkTiltAdmin');
+      if (ip) {
+        link.href = 'http://' + ip + '/';
+        link.textContent = 'http://' + ip + '/';
       } else {
-        toast('Помилка: ' + (res ? res.message : 'немає зв\'язку'));
+        link.removeAttribute('href');
+        link.textContent = 'IP не задано';
       }
     }
 
-    async function disconnectTiltBt() {
-      updateTiltAutoConnectHint(false);
-      toast('Відключення від плати нахилу...');
-      await apiCall('/api/tilt/bt/connect', { disconnect: true, auto_connect: false });
-      toast('Відключено.');
+    async function loadTiltConfig() {
+      const res = await apiCall('/api/tilt/config');
+      if (!res || res.status !== 'ok') return;
+      document.getElementById('inputTiltIp').value = res.ip || '';
+      updateTiltAdminLink(res.ip);
+    }
+
+    async function discoverTilt() {
+      toast('Пошук плати нахилу в мережі...');
+      const res = await apiCall('/api/tilt/discover', {});
+      if (res && res.status === 'ok') {
+        document.getElementById('inputTiltIp').value = res.ip || '';
+        updateTiltAdminLink(res.ip);
+        toast('Знайдено: ' + res.ip);
+      } else {
+        toast(res && res.error ? res.error : 'Платформу не знайдено; введіть IP вручну');
+      }
+    }
+
+    async function saveTiltIp() {
+      const ip = document.getElementById('inputTiltIp').value.trim();
+      toast('Збереження IP плати нахилу...');
+      const res = await apiCall('/api/tilt/config', { ip: ip });
+      if (res && res.status === 'ok') {
+        document.getElementById('inputTiltIp').value = res.ip || '';
+        updateTiltAdminLink(res.ip);
+        toast(res.ip ? 'IP плати нахилу збережено.' : 'IP плати нахилу очищено.');
+      } else {
+        toast('Помилка: ' + (res ? res.error : 'немає відповіді'));
+      }
     }
 
     async function loadTiltSettings() {
@@ -2060,7 +1968,7 @@ POST /api/wifi/reset</pre>
         hold_kp: parseFloat(document.getElementById('inputTiltHoldKp').value)
       };
 
-      toast('Надсилання налаштувань по Bluetooth...');
+      toast('Надсилання налаштувань платі нахилу...');
       const res = await apiCall('/api/tilt/settings', payload);
       if (res && res.status === 'ok') {
         toast('Налаштування плати нахилу успішно збережено!');
@@ -2078,32 +1986,29 @@ POST /api/wifi/reset</pre>
         if (!st) return;
 
         const isConn = !!st.connected;
+        const hasIp = !!st.ip;
         const badgeConn = document.getElementById('badgeTiltConnection');
-        badgeConn.textContent = isConn ? 'BLE ONLINE' : 'BLE OFFLINE';
+        badgeConn.textContent = isConn ? 'Wi-Fi ONLINE' : 'OFFLINE';
         badgeConn.className = 'badge ' + (isConn ? 'badge-connected' : 'badge-disconnected');
 
         const badgeHdr = document.getElementById('badgeTiltState');
-        const hasTelemetry = isConn && !!st.telemetry_received;
-        const tiltState = !isConn ? 'BLE OFFLINE' : (hasTelemetry ? (st.state || 'IDLE') : 'WAITING DATA');
+        const tiltState = !hasIp ? 'IP НЕ ЗАДАНО' : (!isConn ? 'OFFLINE' : (st.state || 'IDLE'));
         badgeHdr.textContent = 'НАХИЛ: ' + tiltState;
-        badgeHdr.className = 'badge badge-' + (!isConn ? 'disconnected' : (hasTelemetry ? String(st.state || 'idle').toLowerCase() : 'warning'));
+        badgeHdr.className = 'badge badge-' + (!isConn ? 'disconnected' : String(st.state || 'idle').toLowerCase());
 
-        document.getElementById('lblTiltRssi').textContent = isConn ? `RSSI: ${st.rssi || 0} dBm` : 'RSSI: - dBm';
-        if (st.target_address) {
-          if (!document.getElementById('inputTiltMac').value) {
-            document.getElementById('inputTiltMac').value = st.target_address;
-          }
-          document.getElementById('inputTiltAddressType').value = String(st.target_address_type ?? 0);
-        }
+        document.getElementById('lblTiltRssi').textContent = isConn ? `RSSI: ${st.rssi ?? 0} dBm` : 'RSSI: - dBm';
 
         // Кути нахилу
-        document.getElementById('valTiltAngle').textContent = hasTelemetry ? (st.angle || 0).toFixed(2) : '—';
-        document.getElementById('valTiltTarget').textContent = hasTelemetry ? (st.target_angle || 0).toFixed(1) : '—';
-        document.getElementById('valTiltMotorAngle').textContent = hasTelemetry ? (st.motor_angle || 0).toFixed(2) : '—';
-        document.getElementById('valTiltSpeed').textContent = hasTelemetry ? Math.round(st.speed || 0) : '—';
+        document.getElementById('valTiltAngle').textContent = isConn ? (st.angle || 0).toFixed(2) : '—';
+        document.getElementById('valTiltTarget').textContent = isConn ? (st.target || 0).toFixed(1) : '—';
+        document.getElementById('valTiltMotorAngle').textContent = isConn ? (st.motor_angle || 0).toFixed(2) : '—';
+        document.getElementById('valTiltSpeed').textContent = isConn ? Math.round(st.speed || 0) : '—';
 
-        // Режим підтримання кута (Hold)
-        tiltHoldActive = !!st.hold_active;
+        // Режим підтримання кута (Hold): показуємо лише якщо плата його підтримує
+        const holdSupported = isConn && st.hold_supported === true;
+        document.getElementById('btnTiltToggleHold').style.display = holdSupported ? '' : 'none';
+        document.getElementById('dotTiltHold').parentElement.style.display = holdSupported ? '' : 'none';
+        tiltHoldActive = holdSupported && !!st.hold;
         const dotHold = document.getElementById('dotTiltHold');
         const txtHold = document.getElementById('txtTiltHold');
         if (tiltHoldActive) {
@@ -2119,7 +2024,7 @@ POST /api/wifi/reset</pre>
         // Кінцевик нахилу
         const dotEnd = document.getElementById('dotTiltEndstop');
         const txtEnd = document.getElementById('txtTiltEndstop');
-        if (st.endstop_triggered) {
+        if (isConn && st.endstop) {
           dotEnd.className = 'indicator-dot dot-on';
           txtEnd.textContent = 'Натиснутий (Крайня точка)';
         } else {
@@ -2130,7 +2035,7 @@ POST /api/wifi/reset</pre>
         // Homing нахилу
         const dotHome = document.getElementById('dotTiltHomed');
         const txtHome = document.getElementById('txtTiltHomed');
-        if (st.is_homed) {
+        if (isConn && st.homed) {
           dotHome.className = 'indicator-dot dot-on';
           txtHome.textContent = 'Відкалібрований';
         } else {
@@ -2139,17 +2044,17 @@ POST /api/wifi/reset</pre>
         }
 
         // Дані GY-521
-        document.getElementById('valTiltPitch').textContent = hasTelemetry ? (st.pitch || 0).toFixed(2) : '—';
-        document.getElementById('valTiltRoll').textContent = hasTelemetry ? (st.roll || 0).toFixed(2) : '—';
-        document.getElementById('txtTiltGyroState').textContent = !isConn
-          ? 'Немає BLE-зв’язку з платою'
-          : (!hasTelemetry ? 'Очікування телеметрії від плати' : (st.gyro_connected ? 'MPU-6050 OK' : 'MPU-6050 не відповідає'));
-        document.getElementById('txtTiltGyroZero').textContent = !hasTelemetry
-          ? 'невідомо — телеметрію ще не отримано'
-          : (st.gyro_zero_configured ? 'задано — після автопошуку платформа вирівнюється до 0°' : 'не задано — використовується стартовий кут');
-        document.getElementById('txtTiltError').textContent = hasTelemetry ? (st.error || '') : '';
+        document.getElementById('valTiltPitch').textContent = isConn ? (st.pitch || 0).toFixed(2) : '—';
+        document.getElementById('valTiltRoll').textContent = isConn ? (st.roll || 0).toFixed(2) : '—';
+        document.getElementById('txtTiltGyroState').textContent = !hasIp
+          ? 'IP плати нахилу не задано'
+          : (!isConn ? 'Немає зв’язку по Wi-Fi' : (st.gyro_ok ? 'MPU-6050 OK' : 'MPU-6050 не відповідає'));
+        document.getElementById('txtTiltGyroZero').textContent = !isConn
+          ? 'невідомо — немає зв’язку з платою'
+          : (st.gyro_zero_set ? 'задано — після автопошуку платформа вирівнюється до 0°' : 'не задано — використовується стартовий кут');
+        document.getElementById('txtTiltError').textContent = isConn ? (st.err || '') : (st.error || '');
 
-        const isBusy = hasTelemetry && st.state === 'HOMING';
+        const isBusy = isConn && st.state === 'HOMING';
         const canControl = isConn && !isBusy;
         document.getElementById('btnTiltHome').disabled = !canControl;
         document.getElementById('btnTiltMove').disabled = !canControl;
@@ -2157,7 +2062,8 @@ POST /api/wifi/reset</pre>
         document.getElementById('btnTiltZero').disabled = !canControl;
         document.getElementById('btnTiltGyroZero').disabled = !canControl;
         document.getElementById('btnTiltCalGyro').disabled = !canControl;
-        document.getElementById('btnTiltStop').disabled = !isConn;
+        // СТОП доступний, коли IP задано: зупинка має спробувати спрацювати навіть при збоях зв'язку
+        document.getElementById('btnTiltStop').disabled = !hasIp;
       } finally {
         isTiltUpdating = false;
       }
@@ -2169,6 +2075,7 @@ POST /api/wifi/reset</pre>
     updateStatus();
     updateTiltStatus();
     loadHardwareSettings();
+    loadTiltConfig();
     loadTiltSettings();
     loadWiFiConfig();
   </script>

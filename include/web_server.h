@@ -1,6 +1,7 @@
 #pragma once
 #include <Arduino.h>
 #include <WebServer.h>
+#include <ArduinoJson.h>
 
 class TableWebServer {
 public:
@@ -31,8 +32,6 @@ private:
     void handleAutomaticStop();
     void handleOtaLatest();
     void handleOtaUpdate();
-    void handleTiltOtaLatest();
-    void handleTiltOtaUpdate();
 
     // Налаштування Wi-Fi
     void handleWiFiConfig();
@@ -40,8 +39,12 @@ private:
     void handleWiFiSave();
     void handleWiFiReset();
 
-    // Керування та налаштування платформи нахилу (через Bluetooth)
+    // Платформа нахилу: проксі до її HTTP API (IP задається тут же)
     void handleTiltStatus();
+    void handleTiltGetConfig();
+    void handleTiltSaveConfig();
+    void handleTiltDiscover();
+    void handleTiltCmd();
     void handleTiltMove();
     void handleTiltHome();
     void handleTiltStop();
@@ -51,8 +54,9 @@ private:
     void handleTiltHold();
     void handleTiltGetSettings();
     void handleTiltSaveSettings();
-    void handleTiltBtScan();
-    void handleTiltBtConnect();
+    // Надсилає cmd на плату нахилу і віддає відповідь клієнту
+    void forwardTiltCmd(JsonDocument& cmd, const char* okMessage, bool force = false);
+    void sendTiltError(int code, const char* message);
 
     void handleNotFound();
     void handleOptions();

@@ -47,12 +47,21 @@ public:
     // Сканування доступних 2.4 ГГц мереж навколо
     void scanNetworks(JsonArray& outArray);
 
+    // Неблокуючий повтор підключення до роутера, якщо працюємо в режимі SoftAP.
+    // Викликається з handle() у loop(); ніколи не блокує викликаючу задачу.
+    void updateStaRetry();
+
 private:
     WiFiSettings currentSettings;
     uint32_t restartAtMillis;
     bool isRestartScheduled;
 
+    bool staRetryActive;     // Триває спроба підключення до роутера з AP
+    uint32_t staRetryStartMs;
+    uint32_t lastStaRetryMs; // Час останньої спроби (або входу в AP)
+
     void loadFromPreferences();
+    void cancelStaRetry();
 };
 
 extern TableWiFiManager wifiMgr;

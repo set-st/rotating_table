@@ -17,13 +17,14 @@
 
 | Env | Плата | Точка входу | Файли |
 |---|---|---|---|
-| `rotating_table` | ESP32 master | `src/main.cpp` | `motion_controller`, `web_server` + `web_ui.h`, `imu_sensor`, `table_ble_client`, `wifi_manager`, `ota_updater`, `config.h` |
-| `tilt_platform` | ESP32 slave | `src/main_tilt.cpp` | `tilt_*` (`tilt_protocol.h` — спільний BLE-протокол з master) |
+| `rotating_table` | ESP32 master | `src/main.cpp` | `motion_controller`, `web_server` + `web_ui.h`, `platform_link` (HTTP-проксі до плати нахилу), `imu_sensor`, `wifi_manager`, `ota_updater`, `config.h` |
+| `tilt_platform` | ESP32 slave | `src/main_tilt.cpp` | `tilt_*` (`tilt_web` + `tilt_ui.h` — адмінка та HTTP API), `wifi_manager`, `ota_updater` |
 | `railway` | MKS DLC32 V2.2 | `src/main_railway.cpp` | `railway_*`, спільні `wifi_manager`, `ota_updater` |
 
 - Розподіл файлів між прошивками — через `build_src_filter` у `platformio.ini`.
   Новий файл з префіксом `tilt_`/`railway_` автоматично потрапляє лише у свою ціль.
-- master ↔ tilt: BLE (NimBLE). RailWay — повністю незалежний, **без BLE**.
+- master ↔ tilt: Wi-Fi HTTP. Стіл зберігає IP плати нахилу в NVS (`table_tilt`/`ip`), опитує `/api/status` і проксіює `/api/tilt/*` на `/api/cmd` і `/api/settings` платформи. BLE в проекті більше немає. RailWay — повністю незалежний.
+- Плата нахилу в Wi-Fi-режимі: плата нахилу стартує з роутером; без збережених мереж піднімає точку доступу `TiltPlatform-ESP32`; повторні спроби підключення до роутера раз на 60 с.
 - Налаштування всіх плат зберігаються в NVS (`Preferences`); RailWay — namespace `railway`.
 - Веб-інтерфейси вбудовані як рядки в `include/web_ui.h` і `include/railway_ui.h`.
 
@@ -66,6 +67,10 @@ python railway_simulator.py  # симулятор RailWay:           http://127.
 ## Журнал рішень
 
 Додавайте сюди короткі записи: дата, що вирішено, чому.
+
+- 2026-12-23 — BLE прибрано з обох плат: зв'язок стіл ↔ платформа нахилу тепер по Wi-Fi HTTP. Причина: BLE на практиці мав слабкий сигнал і нестабільне з'єднання. Плата нахилу отримала адмінку та API, стіл — HTTP-проксі з IP в NVS. Прошивка `tilt_platform`: гіроскоп і керування працюють в окремій задачі, HTTP лише ставить запити в чергу, щоб не блокувати рівень.
+- 2026-12-23 — Без збереженого нуля гіроскопа платформа після homing не рухається до `homeTargetAngle`, а переходить у ERROR. Горизонт задається лише нулем гіроскопа.
+- 2026-12-23 — RailWay і плата нахилу отримали повторні спроби STA-підключення з AP-режиму (раз на 60 с, AP вимикається після успіху). Спільний `wifi_manager`.
 
 - 2026-11-09 — База знань ведеться в цьому файлі (а не в локальній пам'яті
   Claude), бо розробка йде на кількох комп'ютерах.

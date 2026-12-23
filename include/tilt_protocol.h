@@ -3,16 +3,8 @@
 #include <Arduino.h>
 
 // =============================================================================
-// BLE СЕРВІС ТА ХАРАКТЕРИСТИКИ ДЛЯ ЗВ'ЯЗКУ МІЖ ПЛАТАМИ
+// СТАНИ КОНТРОЛЕРА НАХИЛУ (спільні з HTTP API / веб-інтерфейсом)
 // =============================================================================
-#define TILT_BLE_SERVICE_UUID        "19b10000-e8f2-537e-4f6c-d104768a1214"
-#define TILT_BLE_CHAR_CMD_UUID       "19b10001-e8f2-537e-4f6c-d104768a1214"
-#define TILT_BLE_CHAR_STATUS_UUID    "19b10002-e8f2-537e-4f6c-d104768a1214"
-#define TILT_BLE_CHAR_SETTINGS_UUID  "19b10003-e8f2-537e-4f6c-d104768a1214"
-#define TILT_BLE_CHAR_OTA_CONTROL_UUID "19b10004-e8f2-537e-4f6c-d104768a1214"
-#define TILT_BLE_CHAR_OTA_DATA_UUID    "19b10005-e8f2-537e-4f6c-d104768a1214"
-
-#define TILT_DEFAULT_DEVICE_NAME     "TiltTable-ESP32"
 
 // Стани контролера нахилу
 enum TiltState {
