@@ -390,7 +390,7 @@ const char PAGE_TILT[] PROGMEM = R"rawliteral(<!DOCTYPE html>
           <span class="indicator-dot dot-off" id="dotEndstop"></span>Кінцевик крайньої точки:
           <span class="val" id="txtEndstop">—</span>
         </div>
-        <div>
+        <div id="holdRow" style="display:none;">
           <span class="indicator-dot dot-off" id="dotHold"></span>Утримання кута:
           <span class="val" id="txtHold">—</span>
         </div>
@@ -438,8 +438,8 @@ const char PAGE_TILT[] PROGMEM = R"rawliteral(<!DOCTYPE html>
         <button class="btn-danger" onclick="sendCmd({cmd:'stop'}, 'СТОП')">СТОП</button>
       </div>
 
-      <div class="section-title" style="margin-top: 20px;">Утримання кута</div>
-      <div class="grid-2">
+      <div class="section-title" id="holdTitle" style="margin-top: 20px; display:none;">Утримання кута</div>
+      <div class="grid-2" id="holdGrid" style="display:none;">
         <div class="form-group">
           <label for="holdTarget">Утримувати на куті, °:</label>
           <input type="number" id="holdTarget" value="0" step="0.1">
@@ -564,7 +564,7 @@ const char PAGE_TILT[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       ['min_angle','Мін. кут, °','f'], ['max_angle','Макс. кут, °','f'],
       ['homing_dir','Напрям homing (-1 / 1)','i'], ['homing_fast_speed','Homing швидко, °/с','f'], ['homing_slow_speed','Homing повільно, °/с','f'],
       ['homing_backoff_deg','Відкат від кінцевика, °','f'], ['auto_home','Автопошук при старті','b'], ['home_target_angle','Кут після homing, °','f'], ['home_to_target','Йти в кут після homing (без гіроскопа)','b'],
-      ['hold_deadband','Зона нечутливості, °','f'], ['hold_kp','Коефіцієнт Kp','f']
+
     ];
 
     let paused = false;
@@ -644,6 +644,9 @@ const char PAGE_TILT[] PROGMEM = R"rawliteral(<!DOCTYPE html>
       document.getElementById('txtEndstop').textContent = s.endstop ? 'натиснуто' : 'вільно';
       setDot('dotEndstop', !!s.endstop);
       document.getElementById('txtHold').textContent = s.hold ? 'увімкнено' : 'вимкнено';
+      // Удержание показуємо лише якщо прошивка його підтримує (зараз вимкнено)
+      const holdOn = s.hold_supported === true ? '' : 'none';
+      ['holdRow', 'holdTitle', 'holdGrid'].forEach(id => document.getElementById(id).style.display = holdOn);
       setDot('dotHold', !!s.hold);
       document.getElementById('txtGyroZero').textContent = s.gyro_zero_set ? 'збережено' : 'не задано';
       document.getElementById('txtIpRssi').textContent = (s.ip || '—') + ' / ' + (s.rssi || 0) + ' dBm';
