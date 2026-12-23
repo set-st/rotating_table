@@ -119,13 +119,26 @@ bool OtaUpdater::installLatestRelease(String& error, const String& assetName) {
     }
 
     WiFiClient* stream = http.getStreamPtr();
+    const size_t expected = static_cast<size_t>(contentLength);
     const size_t written = Update.writeStream(*stream);
-    const bool success = written == static_cast<size_t>(contentLength) &&
-                         Update.end() && Update.isFinished();
+    String detail;
+    bool success = false;
+    if (written != expected) {
+        detail = "записано " + String(written) + " з " + String(expected) + " байт, з'єднання перервалося";
+    } else if (!Update.end()) {
+        detail = "Update.end: " + String(Update.errorString());
+    } else if (!Update.isFinished()) {
+        detail = "запис не завершено";
+    } else {
+        success = true;
+    }
     http.end();
     if (!success) {
+        // Код помилки читаємо ДО abort(): після нього getError() завжди повертає ABORT
+        const uint8_t code = Update.getError();
         Update.abort();
-        error = "Помилка запису прошивки: " + String(Update.getError());
+        error = "Помилка запису прошивки: " + detail + " (код " + String(code) + ")";
+        Serial.printf("[OTA] %s\n", error.c_str());
         return false;
     }
     return true;
