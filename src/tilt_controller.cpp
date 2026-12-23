@@ -6,6 +6,9 @@
 static const char* NVS_TILT_CFG_NS = "tilt_cfg";
 TiltController tiltCtrl;
 
+// Захист читання/скидання запиту гіроскопа між HTTP-задачею та задачею керування
+static portMUX_TYPE gyroRequestMux = portMUX_INITIALIZER_UNLOCKED;
+
 TiltController::TiltController()
     : stepper(AccelStepper::DRIVER, 18, 19),
       motionTaskHandle(nullptr), mutex(nullptr),
@@ -14,6 +17,7 @@ TiltController::TiltController()
       currentAngleDeg(0.0f), targetAngleDeg(0.0f),
       requestedSpeedDegS(0.0f), holdActive(false), holdTargetDeg(0.0f),
       postHomingActionPending(false),
+      gyroRequest(TILT_GYRO_REQ_NONE),
       endstopTriggerStartTime(0),
       homingStep(THOME_FAST), homingStartTime(0) {
     memset(lastError, 0, sizeof(lastError));
@@ -71,6 +75,8 @@ void TiltController::loadConfig() {
     cfg.homingSlowSpeed = prefs.getFloat("h_slow", cfg.homingSlowSpeed);
     cfg.homingBackoffDeg = prefs.getFloat("h_back", cfg.homingBackoffDeg);
     cfg.autoHomeOnBoot = prefs.getBool("autohome", cfg.autoHomeOnBoot);
+    cfg.homeToTarget = prefs.getBool("home_tgt", cfg.homeToTarget);
+    cfg.homeTargetAngle = prefs.getFloat("home_ang", cfg.homeTargetAngle);
     cfg.homeTargetAngle = prefs.getFloat("home_target", cfg.homeTargetAngle);
 
     prefs.end();
@@ -114,6 +120,8 @@ void TiltController::saveConfig() {
     prefs.putFloat("h_slow", cfg.homingSlowSpeed);
     prefs.putFloat("h_back", cfg.homingBackoffDeg);
     prefs.putBool("autohome", cfg.autoHomeOnBoot);
+    prefs.putBool("home_tgt", cfg.homeToTarget);
+    prefs.putFloat("home_ang", cfg.homeTargetAngle);
     prefs.putFloat("home_target", cfg.homeTargetAngle);
 
     prefs.end();
@@ -283,6 +291,17 @@ void TiltController::emergencyStop() {
     }
 }
 
+bool TiltController::setHomeTargetHere() {
+    float angle = 0.0f;
+    if (xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) != pdTRUE) return false;
+    angle = constrain(currentAngleDeg, cfg.minAngle, cfg.maxAngle);
+    cfg.homeTargetAngle = angle;
+    xSemaphoreGive(mutex);
+    saveConfig();
+    Serial.printf("[Tilt Ctrl] Ціль після homing збережено: %.2f°\n", angle);
+    return true;
+}
+
 void TiltController::setZero() {
     if (xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         stepper.setCurrentPosition(0);
@@ -310,7 +329,30 @@ bool TiltController::calibrateGyro() {
     return tiltImu.calibrateGyro(500);
 }
 
+void TiltController::requestGyroZero() {
+    portENTER_CRITICAL(&gyroRequestMux);
+    gyroRequest = TILT_GYRO_REQ_ZERO;
+    portEXIT_CRITICAL(&gyroRequestMux);
+}
+
+void TiltController::requestGyroCal() {
+    portENTER_CRITICAL(&gyroRequestMux);
+    gyroRequest = TILT_GYRO_REQ_CAL;
+    portEXIT_CRITICAL(&gyroRequestMux);
+}
+
 void TiltController::setHoldActive(bool active, float targetAngle) {
+    if (!TILT_GYRO_LEVELING_ENABLED) {
+        // Вирівнювання за гіроскопом вимкнено: утримання не вмикаємо
+        if (xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
+            holdActive = false;
+            xSemaphoreGive(mutex);
+        }
+        if (active) {
+            Serial.println("[Tilt Ctrl] Утримання за гіроскопом вимкнено в прошивці; команду проігноровано.");
+        }
+        return;
+    }
     if (xSemaphoreTake(mutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         holdActive = active;
         holdTargetDeg = targetAngle;
@@ -382,7 +424,23 @@ void TiltController::motionLoop() {
                     Serial.println("[Tilt Ctrl] Калібрування крайньої точки успішно завершено!");
                     if (postHomingActionPending) {
                         postHomingActionPending = false;
-                        if (tiltImu.hasZeroOrientation()) {
+                        if (!TILT_GYRO_LEVELING_ENABLED) {
+                            // Після homing без вирівнювання: платформа стоїть на концевику й чекає команди
+                            if (cfg.homeToTarget) {
+                                // Рух у заданий кут кроками (без гіроскопа)
+                                const float startupAngle = constrain(cfg.homeTargetAngle, cfg.minAngle, cfg.maxAngle);
+                                currentAngleDeg = stepsToDeg(stepper.currentPosition());
+                                targetAngleDeg = startupAngle;
+                                requestedSpeedDegS = cfg.defaultSpeed;
+                                stepper.setMaxSpeed(cfg.defaultSpeed * currentStepsPerDegree);
+                                stepper.moveTo(degToSteps(startupAngle));
+                                setState(TILT_STATE_MOVING);
+                                Serial.printf("[Tilt Ctrl] Homing завершено; рух у кут %.2f° (без гіроскопа).\n", startupAngle);
+                            } else {
+                                setState(TILT_STATE_IDLE);
+                                Serial.println("[Tilt Ctrl] Homing завершено; вирівнювання за гіроскопом вимкнено.");
+                            }
+                        } else if (tiltImu.hasZeroOrientation()) {
                             if (!tiltImu.isConnected()) {
                                 setState(TILT_STATE_ERROR,
                                          "Збережено нуль IMU, але гіроскоп недоступний; вирівнювання пропущено");
@@ -395,17 +453,11 @@ void TiltController::motionLoop() {
                                 Serial.println("[Tilt Ctrl] Після homing увімкнено вирівнювання за збереженим нулем гіроскопа (0°).");
                             }
                         } else {
-                            const float startupAngle = constrain(
-                                cfg.homeTargetAngle, cfg.minAngle, cfg.maxAngle);
-                            currentAngleDeg = stepsToDeg(stepper.currentPosition());
-                            targetAngleDeg = startupAngle;
-                            requestedSpeedDegS = cfg.defaultSpeed;
-                            stepper.setMaxSpeed(cfg.defaultSpeed * currentStepsPerDegree);
-                            stepper.moveTo(degToSteps(startupAngle));
-                            setState(TILT_STATE_MOVING);
-                            Serial.printf("[Tilt Ctrl] Після homing рух до стартового кута %.2f° (налаштовано %.2f°, межі %.2f..%.2f°).\n",
-                                          startupAngle, cfg.homeTargetAngle,
-                                          cfg.minAngle, cfg.maxAngle);
+                            // Горизонт задається лише нулем гіроскопа. Без нуля рух не запускаємо,
+                            // щоб платформа не стала в довільний кут замість горизонту.
+                            setState(TILT_STATE_ERROR,
+                                     "Нуль гіроскопа не збережено; вирівнювання в горизонт пропущено");
+                            Serial.println("[Tilt Ctrl] Після homing вирівнювання скасовано: нуль гіроскопа не збережено. Виставте платформу в горизонт і збережіть нуль.");
                         }
                     } else {
                         setState(TILT_STATE_IDLE);
@@ -422,12 +474,13 @@ void TiltController::motionLoop() {
         return;
     }
 
-    // 2. Безпека: перевірка кінцевика під час звичайного руху
-    if (state == TILT_STATE_MOVING && endstopPressed) {
-        // Якщо рух відбувається у бік кінцевика — негайна зупинка
+    // 2. Безпека: перевірка кінцевика під час руху та утримання
+    if ((state == TILT_STATE_MOVING || state == TILT_STATE_HOLDING) && endstopPressed) {
+        // Рух у бік кінцевика (звичайний або утримання) — негайна зупинка і вимкнення утримання
         const long dist = stepper.distanceToGo();
         if ((cfg.homingDirection < 0 && dist < 0) || (cfg.homingDirection > 0 && dist > 0)) {
             stepper.stop();
+            holdActive = false;
             setState(TILT_STATE_STOPPED, "Спрацював кінцевик крайньої точки!");
             xSemaphoreGive(mutex);
             return;
@@ -451,30 +504,56 @@ void TiltController::motionLoop() {
 }
 
 void TiltController::update() {
+    // Запит гіроскопа з HTTP: I2C-операції виконуються тільки тут, у задачі керування
+    TiltGyroRequest req;
+    portENTER_CRITICAL(&gyroRequestMux);
+    req = gyroRequest;
+    gyroRequest = TILT_GYRO_REQ_NONE;
+    portEXIT_CRITICAL(&gyroRequestMux);
+    if (req == TILT_GYRO_REQ_ZERO) {
+        resetGyroZero();
+    } else if (req == TILT_GYRO_REQ_CAL) {
+        calibrateGyro();
+    }
+
     tiltImu.update();
 
     // 4. Закритий контур: Підтримання положення за гіроскопом (Stabilization Loop)
+    if (!holdActive) return;
+    if (!tiltImu.isConnected()) return;
+
+    const float currentAngle = tiltImu.getTiltAngle();
+    if (xSemaphoreTake(mutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+
+    // Стан перевіряємо вже під м'ютексом: зупинка/homing могли відбутися між перевіркою і захопленням
     if (holdActive && (state == TILT_STATE_IDLE || state == TILT_STATE_HOLDING)) {
-        if (!tiltImu.isConnected()) return;
-
-        const float currentAngle = tiltImu.getTiltAngle();
         const float error = holdTargetDeg - currentAngle;
-
         if (fabs(error) > cfg.holdDeadband) {
-            if (xSemaphoreTake(mutex, pdMS_TO_TICKS(10)) == pdTRUE) {
-                // Коригуємо позицію крокового двигуна відповідно до похибки гіроскопа
-                const float correctionSpeed = constrain(fabs(error) * cfg.holdKp + 0.5f, 0.5f, cfg.maxSpeed);
-                stepper.setMaxSpeed(correctionSpeed * currentStepsPerDegree);
+            // Коригуємо позицію крокового двигуна відповідно до похибки гіроскопа
+            const float correctionSpeed = constrain(fabs(error) * cfg.holdKp + 0.5f, 0.5f, cfg.maxSpeed);
+            stepper.setMaxSpeed(correctionSpeed * currentStepsPerDegree);
 
-                const long stepCorr = degToSteps(error * 0.4f);
-                if (stepCorr != 0) {
-                    stepper.moveTo(stepper.currentPosition() + stepCorr);
+            const long stepCorr = degToSteps(error * 0.4f);
+            if (stepCorr != 0) {
+                // Коригування не виходить за межі нахилу
+                const long minSteps = degToSteps(cfg.minAngle);
+                const long maxSteps = degToSteps(cfg.maxAngle);
+                const long current = stepper.currentPosition();
+                const long target = constrain(current + stepCorr, minSteps, maxSteps);
+                // Кінцевик: не рухаємо назад у його бік, якщо він уже натиснутий
+                const bool towardEndstop = (cfg.homingDirection < 0) ? (target < current) : (target > current);
+                if (isEndstopPressed() && towardEndstop) {
+                    holdActive = false;
+                    stepper.stop();
+                    setState(TILT_STATE_STOPPED, "Утримання зупинено: кінцевик крайньої точки");
+                } else if (target != current) {
+                    stepper.moveTo(target);
                     setState(TILT_STATE_HOLDING);
                 }
-                xSemaphoreGive(mutex);
             }
         }
     }
+    xSemaphoreGive(mutex);
 }
 
 TiltStatus TiltController::getStatus() {
@@ -512,19 +591,31 @@ bool TiltController::applyConfig(const TiltHardwareConfig& newCfg, bool& rebootR
         return false;
     }
 
+    // Піни, полярності та адреса IMU застосовуються лише при старті (begin())
     rebootRequired = (newCfg.pinStep != cfg.pinStep ||
                       newCfg.pinDir != cfg.pinDir ||
                       newCfg.pinEnable != cfg.pinEnable ||
                       newCfg.pinEndstop != cfg.pinEndstop ||
                       newCfg.pinSda != cfg.pinSda ||
-                      newCfg.pinScl != cfg.pinScl);
+                      newCfg.pinScl != cfg.pinScl ||
+                      newCfg.mpuAddress != cfg.mpuAddress ||
+                      newCfg.stepActiveLow != cfg.stepActiveLow ||
+                      newCfg.dirPositiveHigh != cfg.dirPositiveHigh ||
+                      newCfg.enableActiveHigh != cfg.enableActiveHigh);
 
+    if (xSemaphoreTake(mutex, pdMS_TO_TICKS(200)) != pdTRUE) {
+        Serial.println("[Tilt Ctrl] Не вдалося захопити м'ютекс для застосування конфігурації.");
+        return false;
+    }
     cfg = newCfg;
-    saveConfig();
-
     if (!rebootRequired) {
         applyKinematics();
+    }
+    xSemaphoreGive(mutex);
+
+    if (!rebootRequired) {
         tiltImu.setAxis(cfg.tiltAxis);
     }
+    saveConfig(); // Запис у flash не під м'ютексом
     return true;
 }

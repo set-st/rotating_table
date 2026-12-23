@@ -4,13 +4,21 @@
 #include "tilt_config.h"
 #include "tilt_protocol.h"
 
+// Запити до гіроскопа, які виконує лише задача керування (через update())
+enum TiltGyroRequest {
+    TILT_GYRO_REQ_NONE,
+    TILT_GYRO_REQ_ZERO,
+    TILT_GYRO_REQ_CAL
+};
+
 class TiltController {
 public:
     TiltController();
     ~TiltController();
 
     bool begin();
-    void update(); // Викликається в головному циклі (обробка стабілізації тощо)
+    // Викликається з окремої задачі керування (I2C гіроскопа + контур утримання)
+    void update();
 
     // Команди руху
     bool moveTo(float angleDeg, float speedDegS = 0.0f, bool relative = false);
@@ -19,10 +27,17 @@ public:
 
     // Ручне виставлення в нуль
     void setZero();
+    // Запам'ятати поточний програмний кут як ціль після homing (зберігається в NVS)
+    bool setHomeTargetHere();
 
-    // Скидання гіроскопа та збереження в енергонезалежну пам'ять
+    // Скидання гіроскопа та збереження в енергонезалежну пам'ять.
+    // Викликати ТІЛЬКИ із задачі керування; з HTTP використовувати requestGyro*().
     bool resetGyroZero();
     bool calibrateGyro();
+
+    // Потокобезпечні запити (можна з HTTP-обробника); виконуються в update()
+    void requestGyroZero();
+    void requestGyroCal();
 
     // Увімкнення / вимкнення режиму утримання положення за гіроскопом
     void setHoldActive(bool active, float targetAngle = 0.0f);
@@ -53,6 +68,7 @@ private:
     volatile float requestedSpeedDegS;
     volatile bool holdActive;
     volatile float holdTargetDeg;
+    volatile TiltGyroRequest gyroRequest;
     bool postHomingActionPending;
 
     uint32_t endstopTriggerStartTime;

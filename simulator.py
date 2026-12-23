@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import math
 import re
@@ -98,10 +99,9 @@ class SimulatorState:
         self.tilt_is_homed = False
         self.tilt_endstop = False
         self.tilt_hold = False
-        self.tilt_connected = True
-        self.tilt_rssi = -62
-        self.tilt_target_address = "TiltTable-ESP32"
-        self.tilt_auto_connect = True
+        # IP плати нахилу (зберігається на столі в NVS); порожній = не задано
+        self.tilt_ip = "192.168.1.50"
+        self.tilt_rssi = -55
         self.tilt_zero_pitch = 0.0
         self.tilt_zero_roll = 0.0
         self.tilt_error = ""
@@ -236,28 +236,36 @@ class SimulatorState:
 
     def tilt_status(self) -> dict[str, Any]:
         self.update()
+        if not self.tilt_ip:
+            return {
+                "status": "error",
+                "connected": False,
+                "ip": "",
+                "error": "IP плати нахилу не задано",
+            }
         with self.lock:
             pitch = self.tilt_current_angle + 0.1 * math.sin(time.monotonic()) - self.tilt_zero_pitch
             roll = 0.05 * math.cos(time.monotonic()) - self.tilt_zero_roll
             return {
                 "status": "ok",
-                "connected": self.tilt_connected,
-                "firmware_version": "simulator",
+                "connected": True,
+                "fw": "simulator",
+                "ip": self.tilt_ip,
+                "wifi_mode": "STA",
                 "rssi": self.tilt_rssi,
-                "target_address": self.tilt_target_address,
-                "auto_connect": self.tilt_auto_connect,
                 "state": self.tilt_state,
                 "angle": round(self.tilt_current_angle, 2),
                 "motor_angle": round(self.tilt_motor_angle, 2),
-                "target_angle": round(self.tilt_target_angle, 2),
+                "target": round(self.tilt_target_angle, 2),
                 "speed": round(self.tilt_speed, 1),
-                "is_homed": self.tilt_is_homed,
-                "endstop_triggered": self.tilt_endstop,
-                "hold_active": self.tilt_hold,
-                "gyro_connected": True,
+                "homed": self.tilt_is_homed,
+                "endstop": self.tilt_endstop,
+                "hold": self.tilt_hold,
+                "gyro_ok": True,
+                "gyro_zero_set": self.tilt_zero_pitch != 0.0 or self.tilt_zero_roll != 0.0,
                 "pitch": round(pitch, 2),
                 "roll": round(roll, 2),
-                "error": self.tilt_error,
+                "err": self.tilt_error,
             }
 
     def move(self, body: dict[str, Any]) -> None:
@@ -284,6 +292,17 @@ class SimulatorState:
 
 
 STATE = SimulatorState()
+
+# Відповідність cmd плати нахилу до внутрішніх шляхів симулятора
+TILT_CMD_PATHS = {
+    "move": "/api/tilt/move",
+    "home": "/api/tilt/home",
+    "stop": "/api/tilt/stop",
+    "zero": "/api/tilt/zero",
+    "gyro_zero": "/api/tilt/gyro/zero",
+    "gyro_cal": "/api/tilt/gyro/calibrate",
+    "hold": "/api/tilt/hold",
+}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -329,16 +348,17 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"status": "ok", **STATE.settings})
         elif path == "/api/tilt/status":
             self.send_json(STATE.tilt_status())
-        elif path == "/api/tilt/settings":
-            self.send_json({"status": "ok", **STATE.tilt_settings})
-        elif path == "/api/tilt/bt/scan":
+        elif path == "/api/tilt/config":
             self.send_json({
                 "status": "ok",
-                "devices": [
-                    {"name": "TiltTable-ESP32", "address": "24:6F:28:B1:A2:34", "rssi": -62},
-                    {"name": "ESP32-BLE-Peripheral", "address": "30:AE:A4:05:78:12", "rssi": -78},
-                ]
+                "ip": STATE.tilt_ip,
+                "configured": bool(STATE.tilt_ip),
             })
+        elif path == "/api/tilt/settings":
+            if not STATE.tilt_ip:
+                self.send_json({"status": "error", "error": "IP плати нахилу не задано"}, 503)
+            else:
+                self.send_json({"status": "ok", **STATE.tilt_settings})
         elif path == "/api/imu/scan":
             self.send_json({"status": "ok", "addresses": [104, 119]})
         elif path == "/api/wifi/config":
@@ -353,21 +373,15 @@ class Handler(BaseHTTPRequestHandler):
                 "asset": "rotating_table.bin",
                 "size": 0,
             })
-        elif path == "/api/ota/tilt/latest":
-            self.send_json({
-                "status": "ok",
-                "current_version": "simulator",
-                "connected": STATE.tilt_connected,
-                "tag": FIRMWARE_VERSION,
-                "asset": "tilt_platform.bin",
-                "size": 0,
-            })
         else:
             self.send_json({"status": "error", "error": "Маршрут не знайдено"}, 404)
 
     def do_POST(self) -> None:
         path = urlparse(self.path).path
         body = self.body()
+        if path == "/api/tilt/cmd":
+            # Таблиця пересилає cmd на плату нахилу; симулятор мапить його на ті самі обробники
+            path = TILT_CMD_PATHS.get(str(body.get("cmd", "")), "")
         # Поворотний стіл
         if path == "/api/move":
             STATE.move(body)
@@ -433,7 +447,24 @@ class Handler(BaseHTTPRequestHandler):
                 STATE.imu_zero_roll = 0.6 * math.cos(time.monotonic() / 2)
             self.send_json({"status": "ok"})
 
-        # Платформа нахилу (Tilt Platform)
+        # Пошук плати нахилу в мережі (у симуляторі mDNS немає: відповідаємо як у прошивці без знахідки)
+        elif path == "/api/tilt/discover":
+            self.send_json({"status": "error", "error": "Плату нахилу не знайдено в мережі; введіть IP вручну"}, 404)
+
+        # Платформа нахилу (Tilt Platform) через IP плати нахилу
+        elif path == "/api/tilt/config":
+            raw_ip = str(body.get("ip", "")).strip()
+            if raw_ip:
+                try:
+                    raw_ip = str(ipaddress.IPv4Address(raw_ip))
+                except ValueError:
+                    self.send_json({"status": "error", "error": "Некоректна IP-адреса"}, 400)
+                    return
+            with STATE.lock:
+                STATE.tilt_ip = raw_ip
+            self.send_json({"status": "ok", "ip": raw_ip})
+        elif path.startswith("/api/tilt/") and not STATE.tilt_ip:
+            self.send_json({"status": "error", "error": "IP плати нахилу не задано"}, 503)
         elif path == "/api/tilt/move":
             STATE.move_tilt(body)
             self.send_json({"status": "ok", "message": "Команду нахилу прийнято"})
@@ -479,19 +510,6 @@ class Handler(BaseHTTPRequestHandler):
             with STATE.lock:
                 STATE.tilt_settings.update(body)
             self.send_json({"status": "ok", "message": "Налаштування збережено"})
-        elif path == "/api/tilt/bt/connect":
-            addr = body.get("address", "")
-            disconn = body.get("disconnect", False)
-            with STATE.lock:
-                if disconn:
-                    STATE.tilt_connected = False
-                    STATE.tilt_state = "OFFLINE"
-                else:
-                    STATE.tilt_connected = True
-                    if addr:
-                        STATE.tilt_target_address = addr
-                    STATE.tilt_state = "IDLE"
-            self.send_json({"status": "ok", "message": "Статус Bluetooth оновлено"})
 
         # Wi-Fi та система
         elif path == "/api/wifi/save":
@@ -502,8 +520,6 @@ class Handler(BaseHTTPRequestHandler):
             self.send_json({"status": "ok"})
         elif path == "/api/ota/update":
             self.send_json({"status": "error", "message": "OTA недоступно в симуляторі"}, 409)
-        elif path == "/api/ota/tilt/update":
-            self.send_json({"status": "error", "message": "BLE OTA недоступно в симуляторі"}, 409)
         else:
             self.send_json({"status": "error", "error": "Маршрут не знайдено"}, 404)
 

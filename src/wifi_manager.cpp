@@ -5,8 +5,14 @@
 static const char* NVS_NAMESPACE = "table_wifi";
 TableWiFiManager wifiMgr;
 
+// Інтервал між повторними спробами STA, поки працюємо в режимі SoftAP
+static constexpr uint32_t STA_RETRY_INTERVAL_MS = 60000;
+// Тривалість однієї спроби STA; після цього повертаємось у чистий SoftAP
+static constexpr uint32_t STA_RETRY_ATTEMPT_MS = 15000;
+
 TableWiFiManager::TableWiFiManager()
-    : restartAtMillis(0), isRestartScheduled(false) {}
+    : restartAtMillis(0), isRestartScheduled(false),
+      staRetryActive(false), staRetryStartMs(0), lastStaRetryMs(0) {}
 
 void TableWiFiManager::loadFromPreferences() {
     Preferences prefs;
@@ -78,6 +84,7 @@ void TableWiFiManager::setupWiFi() {
         Serial.printf("       SSID: %s\n", currentSettings.apSSID.c_str());
         Serial.printf("       Пароль: %s\n", apPass ? apPass : "(відкрита мережа)");
         Serial.printf("       URL:  http://%s\n", WiFi.softAPIP().toString().c_str());
+        lastStaRetryMs = millis();
     }
 
     // Запуск mDNS-відповідача (http://rotating-table.local)
@@ -144,6 +151,57 @@ void TableWiFiManager::handle() {
         delay(100);
         ESP.restart();
     }
+    updateStaRetry();
+}
+
+void TableWiFiManager::cancelStaRetry() {
+    if (!staRetryActive) return;
+    staRetryActive = false;
+    WiFi.disconnect(false, false);
+    WiFi.mode(WIFI_AP);
+}
+
+void TableWiFiManager::updateStaRetry() {
+    if (staRetryActive) {
+        if (WiFi.status() == WL_CONNECTED) {
+            // Роутер знову доступний: вимикаємо власну точку доступу
+            staRetryActive = false;
+            WiFi.softAPdisconnect(true); // Після цього режим — лише STA
+            WiFi.setHostname(HOSTNAME);
+            MDNS.end();
+            if (MDNS.begin(HOSTNAME)) {
+                MDNS.addService("http", "tcp", WEB_SERVER_PORT);
+            }
+            Serial.printf("[WiFi] Повторне підключення до роутера успішне. Точку доступу вимкнено. IP: http://%s\n",
+                          WiFi.localIP().toString().c_str());
+            return;
+        }
+        if (millis() - staRetryStartMs >= STA_RETRY_ATTEMPT_MS) {
+            Serial.println("[WiFi] Повторна спроба підключення до роутера не вдалася. Залишаємось у режимі точки доступу.");
+            cancelStaRetry();
+            lastStaRetryMs = millis();
+        }
+        return;
+    }
+
+    // Повтор лише з режиму SoftAP і лише якщо є збережені STA-параметри
+    if (isRestartScheduled || currentSettings.staSSID.length() == 0) return;
+    if (WiFi.getMode() != WIFI_AP) return;
+    if (WiFi.softAPgetStationNum() > 0) {
+        // Хтось налаштовує пристрій через точку доступу — не розриваємо його сесію
+        lastStaRetryMs = millis();
+        return;
+    }
+    if (millis() - lastStaRetryMs < STA_RETRY_INTERVAL_MS) return;
+
+    lastStaRetryMs = millis();
+    staRetryActive = true;
+    staRetryStartMs = millis();
+    Serial.printf("[WiFi] Повторна спроба підключення до роутера '%s' (точка доступу залишається активною)...\n",
+                  currentSettings.staSSID.c_str());
+    WiFi.mode(WIFI_AP_STA);
+    WiFi.setHostname(HOSTNAME);
+    WiFi.begin(currentSettings.staSSID.c_str(), currentSettings.staPassword.c_str());
 }
 
 bool TableWiFiManager::isConnectedSTA() const {
@@ -172,6 +230,8 @@ String TableWiFiManager::getCurrentSSID() const {
 }
 
 void TableWiFiManager::scanNetworks(JsonArray& outArray) {
+    // Фонова спроба STA заважає скануванню — спочатку скасовуємо її
+    cancelStaRetry();
     wifi_mode_t curMode = WiFi.getMode();
     if (curMode == WIFI_AP) {
         WiFi.mode(WIFI_AP_STA);
